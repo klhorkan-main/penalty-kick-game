@@ -1,0 +1,47 @@
+"""Paths and small helpers shared by the result scripts."""
+
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+CSV = ROOT / "data" / "WorldCupShootouts.csv"
+RESULTS = ROOT / "results"
+sys.path.insert(0, str(ROOT / "src"))
+
+from penalty.data import interval, load, resample_shootouts  # noqa: E402
+
+N_BOOT = 2000
+
+
+def load_kicks():
+    if not CSV.exists():
+        sys.exit(f"{CSV} not found. See data/README.md for where to get it.")
+    return load(CSV)
+
+
+def bootstrap(kicks, statistic, seed=0):
+    """statistic(sample) for each resample of whole shootouts, stacked into an array."""
+    rng = np.random.default_rng(seed)
+    return np.array([statistic(resample_shootouts(kicks, rng)) for _ in range(N_BOOT)])
+
+
+def estimate(value, draws):
+    low, high = interval(draws)
+    return {"estimate": value, "low": low, "high": high}
+
+
+def save(name, result):
+    result["data_sha256"] = hashlib.sha256(CSV.read_bytes()).hexdigest()
+
+    def plain(value):
+        if isinstance(value, (np.ndarray, np.generic)):
+            return value.tolist()
+        raise TypeError(type(value))
+
+    RESULTS.mkdir(exist_ok=True)
+    (RESULTS / f"{name}.json").write_text(json.dumps(result, indent=1, default=plain) + "\n")
+    print(f"wrote results/{name}.json")
