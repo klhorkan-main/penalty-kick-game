@@ -1,17 +1,21 @@
-"""Does the score, or a must-score kick, change the chance of a goal?"""
+"""Does the score, or a deciding kick, change the chance of a goal?"""
 
 import numpy as np
 from scipy.special import expit
 from scipy.stats import chi2, norm
 
-TERMS = ("constant", "trailing", "leading", "elimination")
+COURSE_FLAGS = ("elimination",)  # the file's flag: a miss loses or a goal wins
 
 
-def design(kicks):
+class NoFiniteFit(RuntimeError):
+    """A group of kicks all scored or all missed, so its coefficient would be infinite."""
+
+
+def design(kicks, flags=COURSE_FLAGS):
+    """Columns: constant, trailing, leading, then the named flags."""
     lead = kicks["lead"].to_numpy()
-    return np.column_stack(
-        [np.ones(len(kicks)), lead < 0, lead > 0, kicks["elimination"].to_numpy()]
-    ).astype(float)
+    columns = [np.ones(len(kicks)), lead < 0, lead > 0, *(kicks[f].to_numpy() for f in flags)]
+    return np.column_stack(columns).astype(float)
 
 
 def fit_logit(features, outcome, tol=1e-10, max_iter=100):
@@ -20,11 +24,14 @@ def fit_logit(features, outcome, tol=1e-10, max_iter=100):
     for _ in range(max_iter):
         p = expit(features @ beta)
         information = features.T @ (features * (p * (1 - p))[:, None])
-        step = np.linalg.solve(information, features.T @ (outcome - p))
+        try:
+            step = np.linalg.solve(information, features.T @ (outcome - p))
+        except np.linalg.LinAlgError as error:
+            raise NoFiniteFit("singular information matrix") from error
         beta = beta + step
         if np.abs(step).max() < tol:
             return beta, np.linalg.inv(information)
-    raise RuntimeError("logistic regression did not converge")
+    raise NoFiniteFit("logistic regression did not converge")
 
 
 def log_likelihood(features, outcome, beta):
@@ -32,9 +39,9 @@ def log_likelihood(features, outcome, beta):
     return float(np.log(np.where(outcome == 1, p, 1 - p)).sum())
 
 
-def regression(kicks):
-    """Coefficients with 95% intervals, and a test that all three effects are zero."""
-    features, outcome = design(kicks), kicks["goal"].to_numpy()
+def regression(kicks, flags=COURSE_FLAGS):
+    """Coefficients with 95% intervals, and a test that every effect is zero."""
+    features, outcome = design(kicks, flags), kicks["goal"].to_numpy()
     beta, covariance = fit_logit(features, outcome)
     se = np.sqrt(np.diag(covariance))
     only_constant = features[:, :1]
@@ -44,16 +51,16 @@ def regression(kicks):
         "terms": {
             name: {"coefficient": float(b), "se": float(s), "low": float(b - 1.96 * s),
                    "high": float(b + 1.96 * s), "p": float(2 * norm.sf(abs(b / s)))}
-            for name, b, s in zip(TERMS, beta, se)
+            for name, b, s in zip(("constant", "trailing", "leading", *flags), beta, se)
         },
-        "overall_p": float(chi2.sf(statistic, len(TERMS) - 1)),
+        "overall_p": float(chi2.sf(statistic, features.shape[1] - 1)),
     }
 
 
 def scoring_rule(beta):
-    """Chance of a goal as a function of kicker, lead and whether a miss loses."""
+    """The course scoring rule: its regression, with the flag on only when a miss loses."""
 
-    def rule(_kicker, lead, must_score):
+    def rule(_kicker, lead, must_score, _match_point):
         return float(expit(beta @ [1, lead < 0, lead > 0, must_score]))
 
     return rule

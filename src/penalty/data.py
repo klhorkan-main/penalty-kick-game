@@ -12,6 +12,9 @@ def load(path):
 
     `first` is True for the team that kicked first. `lead` is the kicking team's
     lead before the kick. `shot` and `keep` are 0, 1, 2 for left, center, right.
+    `must_score` marks kicks where a miss loses the shootout and `match_point` kicks where a
+    goal wins it. The file's own `elimination` flag mixes the two. Rows with no result are
+    kicks that were never needed, and are dropped.
     """
     raw = pd.read_csv(path)
     missing = [c for c in COLUMNS if c not in raw.columns]
@@ -43,16 +46,24 @@ def _with_score(game):
     goal = game["Goal"].to_numpy()
     margin = np.cumsum(np.where(first, goal, -goal))  # first team's lead after each kick
     before = np.concatenate([[0], margin[:-1]])
+    lead = np.where(first, before, -before)
+    kick = np.arange(1, len(game) + 1)
+    own_turn = (kick + 1) // 2
+    # Kicks still owed after this one. Past five each, every pair stands alone.
+    own_left = np.maximum(5 - own_turn, 0)
+    other_left = own_left + first
     return pd.DataFrame(
         {
             "game": game["Game_id"].to_numpy(),
-            "kick": np.arange(1, len(game) + 1),
+            "kick": kick,
             "first": first,
             "shot": game["shot"].to_numpy(),
             "keep": game["keep"].to_numpy(),
             "goal": goal,
-            "lead": np.where(first, before, -before),
+            "lead": lead,
             "elimination": game["Elimination"].to_numpy(),
+            "must_score": (lead + own_left < 0).astype(int),
+            "match_point": (lead + 1 > other_left).astype(int),
         }
     )
 
@@ -75,6 +86,6 @@ def resample_shootouts(kicks, rng):
 
 
 def interval(values, level=0.95):
-    """Percentile interval, column by column."""
+    """Percentile interval, column by column, ignoring NaN rows."""
     tail = (1 - level) / 2
-    return np.quantile(np.asarray(values, dtype=float), [tail, 1 - tail], axis=0)
+    return np.nanquantile(np.asarray(values, dtype=float), [tail, 1 - tail], axis=0)

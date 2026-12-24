@@ -1,7 +1,8 @@
 """Win probability of the team that kicks first (A), by backward induction.
 
-A scoring rule gives the chance of a goal from (kicker, lead, must_score), where lead is
-the kicking team's lead and must_score says that a miss loses the shootout.
+A scoring rule gives the chance of a goal from (kicker, lead, must_score, match_point).
+lead is the kicking team's lead, must_score says that a miss loses the shootout, and
+match_point says that a goal wins it.
 
 The stage game needs no new linear program at each score. With V_goal and V_miss the
 kicker's chances of winning after a goal and a miss, the payoff matrix at that score is
@@ -41,15 +42,17 @@ def other(team):
     return "B" if team == "A" else "A"
 
 
-def sudden_death(rule, next_first):
+def sudden_death(rule, next_first, deciding=True):
     """A's chance of winning sudden death, for each team going first.
 
-    must_score is left False here, as in the course version.
+    The second kick of a pair always decides something: a miss loses if the first went in, and
+    a goal wins if it did not. The course version (deciding=False) left this out.
     """
     stay, wins = np.eye(2), np.zeros(2)
     for row, first in enumerate("AB"):
-        p = rule(first, 0, False)
-        reply_down, reply_level = rule(other(first), -1, False), rule(other(first), 0, False)
+        p = rule(first, 0, False, False)
+        reply_down = rule(other(first), -1, deciding, False)
+        reply_level = rule(other(first), 0, False, deciding)
         first_wins, second_wins = p * (1 - reply_down), (1 - p) * reply_level
         wins[row] = first_wins if first == "A" else second_wins
         stay[row, "AB".index(next_first(first, 0))] -= 1 - first_wins - second_wins
@@ -74,8 +77,9 @@ def first_team_wins(rule, next_first=same, level=None):
             return level[first] if lead == 0 else float(lead > 0)
         kicker = first if first_scored is None else other(first)
         sign = 1 if kicker == "A" else -1
-        kicks_left_after = ROUNDS - round_number - 1
-        p = rule(kicker, sign * lead, sign * lead + kicks_left_after < 0)
+        own, own_left = sign * lead, ROUNDS - round_number - 1  # kicks left after this one
+        other_left = own_left + (first_scored is None)
+        p = rule(kicker, own, own + own_left < 0, own + 1 > other_left)
         outcomes = []
         for scored in (1, 0):
             if first_scored is None:
@@ -103,8 +107,21 @@ def equilibrium_rule(kicks, max_kick=2 * ROUNDS, by_state=True):
         for key, group in kicks.groupby(state):
             values[key] = minimax(payoff_matrix(*cell_counts(group)))[0]
 
-    def rule(kicker, lead, _must_score):
+    def rule(kicker, lead, _must_score, _match_point):
         return values.get((kicker, max(-2, min(2, lead))), pooled)
 
     rule.states = values
+    return rule
+
+
+def kick_type_rule(kicks, alpha=0.5):
+    """Scoring rule with one rate each for must-score, match-point and all other kicks."""
+    masks = [kicks["must_score"] == 1, kicks["match_point"] == 1]
+    masks.append(~(masks[0] | masks[1]))
+    goal = kicks["goal"]
+    must, match, ordinary = ((goal[m].sum() + alpha) / (m.sum() + 2 * alpha) for m in masks)
+
+    def rule(_kicker, _lead, must_score, match_point):
+        return must if must_score else match if match_point else ordinary
+
     return rule

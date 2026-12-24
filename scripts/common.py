@@ -13,6 +13,7 @@ RESULTS = ROOT / "results"
 sys.path.insert(0, str(ROOT / "src"))
 
 from penalty.data import interval, load, resample_shootouts  # noqa: E402
+from penalty.pressure import NoFiniteFit  # noqa: E402
 
 N_BOOT = 2000
 
@@ -24,9 +25,20 @@ def load_kicks():
 
 
 def bootstrap(kicks, statistic, seed=0):
-    """statistic(sample) for each resample of whole shootouts, stacked into an array."""
+    """statistic(sample) for each resample of whole shootouts, stacked into an array.
+
+    A row is NaN if a logistic regression has no finite solution, which happens when some
+    group of kicks in the resample all went in. Scripts report how many.
+    """
     rng = np.random.default_rng(seed)
-    return np.array([statistic(resample_shootouts(kicks, rng)) for _ in range(N_BOOT)])
+    rows = []
+    for _ in range(N_BOOT):
+        try:
+            rows.append(statistic(resample_shootouts(kicks, rng)))
+        except NoFiniteFit:
+            rows.append(None)
+    blank = np.full_like(np.asarray(next(r for r in rows if r is not None), dtype=float), np.nan)
+    return np.array([blank if r is None else r for r in rows], dtype=float)
 
 
 def estimate(value, draws):

@@ -24,6 +24,32 @@ def test_directions_and_score_before_each_kick(tmp_path):
     assert kicks["lead"].tolist() == [0, -1, 1, -2]
 
 
+def test_must_score_and_match_point(tmp_path):
+    goal = [1, 1, 1, 0, 1, 1, 1, 1, 1]
+    kicks = load(write_rows(tmp_path, goal))
+    # Kick 8: the second team trails 2-4 with one kick left after this, so a miss loses.
+    assert kicks["must_score"].tolist() == [0] * 7 + [1, 0]
+    # Kick 9: the first team leads 4-3 and the other side has one kick left, so a goal wins.
+    assert kicks["match_point"].tolist() == [0] * 8 + [1]
+
+
+def test_deciding_kicks_in_the_last_round_and_sudden_death(tmp_path):
+    kicks = load(write_rows(tmp_path, [1] * 9 + [1, 1, 0]))
+    assert kicks["must_score"].tolist() == [0] * 9 + [1, 0, 1]
+    assert kicks["match_point"].tolist() == [0] * 12
+    kicks = load(write_rows(tmp_path, [1] * 8 + [0, 1]))
+    assert kicks["match_point"].tolist() == [0] * 9 + [1]
+
+
+def write_rows(tmp_path, goal):
+    path = tmp_path / "rows.csv"
+    pd.DataFrame({
+        "Game_id": 1, "Team": ["PQ"[k % 2] for k in range(len(goal))], "Zone": 1, "Keeper": "L",
+        "Goal": goal, "Penalty_Number": range(1, len(goal) + 1), "Elimination": 0,
+    }).to_csv(path, index=False)
+    return path
+
+
 def test_kicks_are_put_in_order(tmp_path):
     kicks = load(write(tmp_path, Penalty_Number=[4, 3, 2, 1], Team=list("QPQP")))
     assert kicks["goal"].tolist() == [1, 1, 0, 1]

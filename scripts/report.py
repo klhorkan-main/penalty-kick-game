@@ -1,4 +1,4 @@
-"""Draw the figures from results/*.json."""
+"""Turn results/*.json into the figures and results/summary.json."""
 
 import json
 
@@ -54,7 +54,8 @@ def mixes(result):
             ax.text(x - 0.19, 0.015, f"{value:.0%}", ha="center", color=SURFACE, fontsize=10)
             beside = 0.05 if other < 0.05 else 0  # keep the label off the interval line
             ax.text(x + 0.19 + beside, 0.015, f"{other:.0%}", ha="left" if beside else "center",
-                    color=INK, fontsize=10)
+                    color=INK, fontsize=10,
+                    bbox={"facecolor": SURFACE if beside else ORANGE, "lw": 0, "pad": 1})
         ax.set_xticks(where, ["Left", "Center", "Right"], color=INK)
         ax.set_title(name, fontsize=11, color=INK, loc="left")
         ax.set_yticks([])
@@ -64,66 +65,119 @@ def mixes(result):
     save(fig, "mixes")
 
 
-def first_mover(result):
-    orders = result["regression"]
-    pooled = result["equilibrium_pooled"]
-    rows = [
-        (f"Actual shootouts ({result['record']['wins']} of {result['record']['shootouts']})", result["record"]),
-        ("Equilibrium, one matrix per score", result["equilibrium_by_state"]),
-        ("Equilibrium, one matrix for all", {"estimate": pooled, "low": pooled, "high": pooled}),
-        ("Regression, ABAB order", orders["abab"]),
-        ("Regression, ABBA order", orders["abba"]),
-        ("Regression, catch-up order", orders["catch_up"]),
-    ][::-1]
-    fig, ax = plt.subplots(figsize=(8, 3.6), facecolor=SURFACE)
+def intervals(name, rows, title, subtitle, xlim, ticks, left, reference=None):
+    """One row per estimate: a dot, its 95% interval and the value at the right."""
+    height = 1.05 + 0.4 * len(rows)
+    fig, ax = plt.subplots(figsize=(8, height), facecolor=SURFACE)
     clean(ax)
-    titles(fig, "No first-mover advantage shows up",
-           "Chance that the team kicking first wins, with 95% intervals")
-    ax.axvline(0.5, color=MUTED, lw=1, ls=(0, (3, 3)), zorder=0)
-    for y, (_, row) in enumerate(rows):
+    titles(fig, title, subtitle)
+    if reference is not None:
+        ax.axvline(reference, color=MUTED, lw=1, ls=(0, (3, 3)), zorder=0)
+    for y, (_, row) in enumerate(rows[::-1]):
         ax.hlines(y, row["low"], row["high"], color=BLUE, lw=2)
         ax.plot(row["estimate"], y, "o", color=BLUE, ms=8, mec=SURFACE, mew=1.5)
-        ax.text(0.86, y, f"{row['estimate']:.0%}", va="center", ha="right", color=INK, fontsize=10)
-    ax.set_yticks(range(len(rows)), [label for label, _ in rows], color=INK)
-    ax.set_xlim(0.2, 0.87)
+        ax.text(1.01, y, f"{row['estimate']:.0%}", transform=ax.get_yaxis_transform(),
+                va="center", color=INK, fontsize=10)
+    ax.set_yticks(range(len(rows)), [label for label, _ in rows[::-1]], color=INK)
+    ax.set_xlim(*xlim)
     ax.set_ylim(-0.6, len(rows) - 0.4)
-    ax.set_xticks([0.3, 0.4, 0.5, 0.6, 0.7, 0.8])
+    ax.set_xticks(ticks)
     ax.xaxis.set_major_formatter(lambda v, _: f"{v:.0%}")
     ax.grid(axis="x", color=GRID, lw=0.8)
-    fig.subplots_adjust(left=0.34, right=0.98, top=0.82, bottom=0.09)
-    save(fig, "first_mover")
+    fig.subplots_adjust(left=left, right=0.93, top=1 - 0.7 / height, bottom=0.32 / height)
+    save(fig, name)
 
 
-def quantal(result):
-    grid, fit = np.array(result["grid"]), result["fit"]
-    curve = np.array(result["log_likelihood"])
-    course = np.array([u["log_likelihood"] for u in result["undamped"]])
-    floor = curve.max() - 5
-    fig, ax = plt.subplots(figsize=(8, 3.9), facecolor=SURFACE)
-    clean(ax)
-    titles(fig, "The course fit picked a point where its solver had failed",
-           "Log-likelihood of the quantal response model at each precision λ")
-    ax.axvspan(fit["low"], fit["high"], color=GRID, alpha=0.6, lw=0, zorder=0)
-    ax.text(fit["low"] + 0.08, floor + 0.15, "95% interval", color=MUTED, fontsize=9)
-    ax.plot(grid, curve, color=BLUE, lw=2, zorder=3, label="Damped, checked for convergence")
-    seen = course >= floor
-    ax.plot(grid[seen], course[seen], "o", color=ORANGE, ms=5, mec=SURFACE, mew=0.6, zorder=2,
-            label="Course iteration")
-    for lam, top, name in ((fit["lam"], fit["log_likelihood"], "Best fit"),
-                           (result["undamped_best"], course.max(), "Course fit")):
-        ax.annotate(f"{name}\nλ = {lam:.1f}", (lam, top), xytext=(0, 9), textcoords="offset points",
-                    ha="center", color=INK, fontsize=10)
-    ax.set_ylim(floor, curve.max() + 1.1)
-    ax.set_xlim(1.5, 10)
-    ax.set_xlabel("Precision λ (0 is random play, large values approach the equilibrium)",
-                  color=MUTED, fontsize=10)
-    ax.grid(axis="y", color=GRID, lw=0.8)
-    ax.legend(frameon=False, fontsize=10, loc="lower center", bbox_to_anchor=(0.45, 0.0))
-    fig.subplots_adjust(left=0.08, right=0.98, top=0.83, bottom=0.14)
-    save(fig, "quantal_response")
+def pressure(result):
+    rates = result["rates"]
+    kinds = [("A goal wins the shootout", "won_if_scored"), ("Neither", "ordinary"),
+             ("A miss loses the shootout", "lost_if_missed"),
+             ("Course flag, both together", "flagged")]
+    rows = [(f"{label} ({rates[k]['goals']} of {rates[k]['kicks']})", rates[k]) for label, k in kinds]
+    intervals("pressure", rows, "Kicks to win went in; kicks to survive often did not",
+              "Scoring rate by what the kick could decide, with 95% intervals",
+              (0.15, 1.01), [0.2, 0.4, 0.6, 0.8, 1.0], 0.41)
+
+
+def first_mover(result):
+    record, pooled = result["record"], result["equilibrium_pooled"]
+    rows = [
+        (f"Actual shootouts ({record['wins']} of {record['shootouts']})", record),
+        ("Equilibrium, one matrix per score", result["equilibrium_by_state"]),
+        ("Equilibrium, one matrix for all", {"estimate": pooled, "low": pooled, "high": pooled}),
+        ("Course regression, ABAB", result["regression"]["abab"]),
+        ("Rates by kind of kick, ABAB", result["kick_types"]["abab"]),
+        ("Rates by kind of kick, ABBA", result["kick_types"]["abba"]),
+    ]
+    intervals("first_mover", rows, "No first-mover advantage shows up",
+              "Chance that the team kicking first wins, with 95% intervals",
+              (0.28, 0.72), [0.3, 0.4, 0.5, 0.6, 0.7], 0.33, reference=0.5)
+
+
+def summary():
+    """Every number in the README, as it is written there. tests/test_readme.py checks them."""
+    game, quantal = load("equilibrium"), load("quantal_response")
+    robust, press, first = load("robust"), load("pressure"), load("first_mover")
+
+    def share(row):
+        return f"{100 * row['estimate']:.1f}% [{100 * row['low']:.1f}, {100 * row['high']:.1f}]"
+
+    def mix(values):
+        return "(" + ", ".join(f"{abs(v):.3f}" if abs(v) > 5e-4 else "0" for v in values) + ")"
+
+    seen, value, fit = game["observed"], game["value"], quantal["fit"]
+    split = press["comparisons"]["lost_if_missed - won_if_scored"]
+    terms = press["course_regression"]["terms"]
+    orders, kinds = first["regression"], first["kick_types"]
+    rates = press["rates"]
+    return {
+        "kicks": f"{game['kicks']} kicks", "shootouts": f"{game['shootouts']} World Cup shootouts",
+        "value": f"{value['estimate']:.3f}", "value interval": f"[{value['low']:.3f}, {value['high']:.3f}]",
+        "scoring rate": f"{game['scoring_rate']:.3f}",
+        "kicker mix": mix(game["kicker"]["estimate"]), "keeper mix": mix(game["keeper"]["estimate"]),
+        "observed kicker mix": mix(seen["kicker"]), "observed keeper mix": mix(seen["keeper"]),
+        "center shots": f"{seen['kicker'][1]:.0%} of shots",
+        "center upper limit": f"{game['kicker']['high'][1]:.0%}",
+        "center resamples": f"{game['resamples_where_kicker_uses_center']:.0%} of resamples",
+        "center rate": f"{seen['scoring_rate_by_shot'][1]:.0%} down the middle",
+        "left rate": f"{seen['scoring_rate_by_shot'][0]:.0%} to the left",
+        "right rate": f"{seen['scoring_rate_by_shot'][2]:.0%} to the right",
+        "equal rates": f"$p = {seen['equal_rates_by_shot_p']:.2f}$",
+        "matches": f"{seen['match_rate']:.0%} of the time",
+        "matches expected": f"{seen['match_rate_if_independent']:.0%} if",
+        "independence": f"$p = {seen['independence_p']:.3f}$",
+        "must": f"{rates['lost_if_missed']['goals']} of {rates['lost_if_missed']['kicks']}",
+        "match": f"{rates['won_if_scored']['goals']} of {rates['won_if_scored']['kicks']}",
+        "other": f"{rates['ordinary']['estimate']:.0%} of all other kicks",
+        "split p": f"$p = {split['fisher_p']:.4f}$",
+        "split p, each against the rest": "$p = {:.3f}$ and $p = {:.3f}$".format(
+            *(press["comparisons"][f"{k} - ordinary"]["fisher_p"]
+              for k in ("lost_if_missed", "won_if_scored"))),
+        "trailing p": f"$p = {terms['trailing']['p']:.2f}$",
+        "elimination p": f"$p = {terms['elimination']['p']:.2f}$",
+        "overall p": f"$p = {press['course_regression']['overall_p']:.2f}$",
+        "flag": "{must_score} where a miss loses and {match_point} where a goal wins".format(
+            **press["flagged_kicks"]),
+        "record": f"{first['record']['wins']} of {first['record']['shootouts']}",
+        "record interval": share(first["record"]),
+        "by state": share(first["equilibrium_by_state"]),
+        "kicks per cell": f"{first['kicks_per_cell']:.1f} kicks",
+        "abab": share(orders["abab"]), "abba course": share(orders["abba_course"]),
+        "catch-up": share(orders["catch_up"]),
+        "kinds abab": share(kinds["abab"]), "kinds abba": share(kinds["abba"]),
+        "lambda": rf"\lambda = {fit['lam']:.2f}", "lambda interval": f"{fit['low']:.2f} to {fit['high']:.2f}",
+        "lambda bootstrap": f"{quantal['bootstrap']['low']:.0f} to {quantal['bootstrap']['high']:.0f}",
+        "lambda course": rf"\lambda = {quantal['undamped_best']:.1f}",
+        "center under quantal": f"{fit['kicker'][1]:.0%} of shots and {fit['keeper'][1]:.0%} of dives",
+        "center observed": f"{seen['kicker'][1]:.0%} and {seen['keeper'][1]:.0%}",
+        "regret mix": mix(robust["course"]["kicker"]), "regret": f"{robust['course']['regret']:.3f}",
+        "exact regret": f"{robust['exact']['regret']:.3f}",
+        "regret with no error": f"{robust['no_uncertainty']['regret']:.3f}",
+    }
 
 
 if __name__ == "__main__":
     mixes(load("equilibrium"))
+    pressure(load("pressure"))
     first_mover(load("first_mover"))
-    quantal(load("quantal_response"))
+    (RESULTS / "summary.json").write_text(json.dumps(summary(), indent=1, ensure_ascii=False) + "\n")

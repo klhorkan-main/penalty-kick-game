@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from penalty.pressure import design, fit_logit, regression, scoring_rule
+from penalty.pressure import NoFiniteFit, design, fit_logit, regression, scoring_rule
 
 
 def test_against_statsmodels(made_up_kicks):
@@ -22,5 +22,11 @@ def test_constant_only_fit_is_the_scoring_rate():
 
 def test_scoring_rule_uses_the_right_terms():
     rule = scoring_rule(np.array([0.0, -100, 100, 0]))
-    assert rule("A", 0, False) == 0.5
-    assert rule("A", -1, False) < 1e-9 and rule("B", 2, True) > 1 - 1e-9
+    assert rule("A", 0, False, False) == 0.5
+    assert rule("A", -1, False, False) < 1e-9 and rule("B", 2, True, False) > 1 - 1e-9
+
+
+def test_separated_groups_are_refused():
+    features = np.array([[1, 1], [1, 1], [1, 0], [1, 0]], dtype=float)
+    with pytest.raises(NoFiniteFit):
+        fit_logit(features, np.array([1, 1, 1, 0]))

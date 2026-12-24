@@ -7,12 +7,13 @@ import pytest
 
 from penalty.game import minimax
 from penalty.shootout import (
-    catch_up, equilibrium_rule, first_team_wins, same, swap,
+    catch_up, equilibrium_rule, first_team_wins, kick_type_rule, same, swap,
 )
 
 
-def uneven_rule(kicker, lead, must_score):
-    return 0.7 + 0.05 * (kicker == "A") - 0.08 * (lead < 0) + 0.04 * (lead > 0) - 0.1 * must_score
+def uneven_rule(kicker, lead, must_score, match_point):
+    base = 0.7 + 0.05 * (kicker == "A") - 0.08 * (lead < 0) + 0.04 * (lead > 0)
+    return base - 0.2 * must_score + 0.2 * match_point
 
 
 @pytest.mark.parametrize("order", [same, swap, catch_up])
@@ -31,12 +32,13 @@ def test_against_simulation(order):
 def _simulate(rule, order, rng):
     first, lead, round_number = "A", 0, 0
     while round_number < 5 or lead == 0:
-        left_after = 4 - round_number
+        left_after = max(4 - round_number, 0)
         before = lead
-        for kicker in (first, "B" if first == "A" else "A"):
+        for turn, kicker in enumerate((first, "B" if first == "A" else "A")):
             sign = 1 if kicker == "A" else -1
-            must = left_after >= 0 and sign * lead + left_after < 0
-            lead += sign * (rng.random() < rule(kicker, sign * lead, must))
+            must = sign * lead + left_after < 0
+            match = sign * lead + 1 > left_after + (turn == 0)
+            lead += sign * (rng.random() < rule(kicker, sign * lead, must, match))
         first = order(first, lead - before)
         round_number += 1
     return lead > 0
@@ -61,7 +63,7 @@ def test_shortcut_matches_solving_a_linear_program_at_every_score(seed):
         return minimax(chance)[0] if first else -minimax(-chance)[0]
 
     values = {key: minimax(m)[0] for key, m in matrices.items()}
-    rule = lambda k, lead, _m: values[k, max(-2, min(2, lead))]  # noqa: E731
+    rule = lambda k, lead, *_: values[k, max(-2, min(2, lead))]  # noqa: E731
     fast = first_team_wins(rule, level=0.5)
     assert fast == pytest.approx(value(0, 0, 0))
 
@@ -69,3 +71,13 @@ def test_shortcut_matches_solving_a_linear_program_at_every_score(seed):
 def test_pooled_matrix_gives_one_half(made_up_kicks):
     rule = equilibrium_rule(made_up_kicks, by_state=False)
     assert first_team_wins(rule, level=0.5) == pytest.approx(0.5)
+
+
+def test_kick_type_rates(made_up_kicks):
+    kicks = made_up_kicks.assign(must_score=0, match_point=0, goal=1)
+    kicks.loc[:9, "must_score"] = 1
+    kicks.loc[:9, "goal"] = 0
+    rule = kick_type_rule(kicks)
+    assert rule("A", 0, True, False) == pytest.approx(0.5 / 11)
+    assert rule("B", 0, False, True) == 0.5  # no such kicks, so only the prior
+    assert rule("A", 0, False, False) == pytest.approx(390.5 / 391)
