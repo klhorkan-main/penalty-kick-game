@@ -100,12 +100,12 @@ def pressure(result):
 
 
 def first_mover(result):
-    record, pooled = result["record"], result["equilibrium_pooled"]
+    record, pooled = result["record"], result["equilibrium_one_matrix"]
     rows = [
         (f"Actual shootouts ({record['wins']} of {record['shootouts']})", record),
-        ("Equilibrium, one matrix per score", result["equilibrium_by_state"]),
+        ("Equilibrium, one matrix per score", result["equilibrium"]["pooled"]),
         ("Equilibrium, one matrix for all", {"estimate": pooled, "low": pooled, "high": pooled}),
-        ("Course regression, ABAB", result["regression"]["abab"]),
+        ("Regression, ABAB", result["regression"]["abab"]),
         ("Rates by kind of kick, ABAB", result["kick_types"]["abab"]),
         ("Rates by kind of kick, ABBA", result["kick_types"]["abba"]),
     ]
@@ -128,11 +128,12 @@ def summary():
     seen, value, fit = game["observed"], game["value"], quantal["fit"]
     split = press["comparisons"]["lost_if_missed - won_if_scored"]
     terms = press["course_regression"]["terms"]
-    orders, kinds = first["regression"], first["kick_types"]
+    orders, course, kinds = (first[k] for k in ("regression", "regression_course", "kick_types"))
     rates = press["rates"]
     return {
         "kicks": f"{game['kicks']} kicks", "shootouts": f"{game['shootouts']} World Cup shootouts",
-        "value": f"{value['estimate']:.3f}", "value interval": f"[{value['low']:.3f}, {value['high']:.3f}]",
+        "value": f"{value['estimate']:.3f}",
+        "value interval": f"[{value['low']:.3f}, {value['high']:.3f}]",
         "scoring rate": f"{game['scoring_rate']:.3f}",
         "kicker mix": mix(game["kicker"]["estimate"]), "keeper mix": mix(game["keeper"]["estimate"]),
         "observed kicker mix": mix(seen["kicker"]), "observed keeper mix": mix(seen["keeper"]),
@@ -160,17 +161,21 @@ def summary():
             **press["flagged_kicks"]),
         "record": f"{first['record']['wins']} of {first['record']['shootouts']}",
         "record interval": share(first["record"]),
-        "by state": share(first["equilibrium_by_state"]),
+        "by state": share(first["equilibrium"]["pooled"]),
+        "by state course": share(first["equilibrium"]["half"]),
+        "empty cells": f"{first['states_with_an_empty_cell']} of the {first['states']} cases",
         "kicks per cell": f"{first['kicks_per_cell']:.1f} kicks",
-        "abab": share(orders["abab"]), "abba course": share(orders["abba_course"]),
-        "catch-up": share(orders["catch_up"]),
-        "kinds abab": share(kinds["abab"]), "kinds abba": share(kinds["abba"]),
+        **{f"regression {k}": share(orders[k]) for k in ("abab", "abba", "catch_up")},
+        **{f"course {k}": share(course[k]) for k in ("abab", "abba", "catch_up")},
+        **{f"kinds {k}": share(kinds[k]) for k in ("abab", "abba", "catch_up")},
         "lambda": rf"\lambda = {fit['lam']:.2f}", "lambda interval": f"{fit['low']:.2f} to {fit['high']:.2f}",
-        "lambda bootstrap": f"{quantal['bootstrap']['low']:.0f} to {quantal['bootstrap']['high']:.0f}",
+        "lambda bootstrap": "{low:.0f} to {high:.0f}".format(**quantal["bootstrap"]),
         "lambda course": rf"\lambda = {quantal['undamped_best']:.1f}",
-        "center under quantal": f"{fit['kicker'][1]:.0%} of shots and {fit['keeper'][1]:.0%} of dives",
+        "center under quantal":
+            f"{fit['kicker'][1]:.0%} of shots and {fit['keeper'][1]:.0%} of dives",
         "center observed": f"{seen['kicker'][1]:.0%} and {seen['keeper'][1]:.0%}",
         "regret mix": mix(robust["course"]["kicker"]), "regret": f"{robust['course']['regret']:.3f}",
+        "exact regret mix": mix(robust["exact"]["kicker"]),
         "exact regret": f"{robust['exact']['regret']:.3f}",
         "regret with no error": f"{robust['no_uncertainty']['regret']:.3f}",
     }

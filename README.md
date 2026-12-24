@@ -33,7 +33,7 @@ The equilibrium kicker used the center in 6% of resamples.
 Two checks on whether players behave this way:
 
 - In equilibrium every direction a player uses should score equally often. Kickers scored on 69% to the left, 60% down the middle and 77% to the right. The gap is not significant ($p = 0.08$).
-- The two choices should be independent. Keepers went the same way as the ball 46% of the time, against 38% if they were independent ($p = 0.026$). Some keepers may be reading the kicker, which this model doesn't allow.
+- The two choices should be independent. Keepers went the same way as the ball 46% of the time, against 38% if they were independent. A chi-square test on the full 3 by 3 table gives $p = 0.026$. Some keepers may be reading the kicker, which this model doesn't allow.
 
 ## Pressure
 
@@ -53,17 +53,20 @@ At each score the kicker plays for the chance of winning the shootout. Let $V_{g
 
 Any other answer has to come from scoring rates that vary with the score:
 
-| Model | First team wins |
-|---|---|
-| Actual shootouts (exact binomial interval) | 50.0% [31.3, 68.7] |
-| Equilibrium with a separate matrix for each score | 46.5% [36.0, 62.8] |
-| Course regression: ABAB order | 53.6% [44.1, 61.9] |
-| Course regression: ABBA order | 51.6% [47.1, 55.3] |
-| Course regression: catch-up order | 52.1% [46.9, 59.0] |
-| Rates by kind of kick: ABAB order | 52.8% [48.8, 56.4] |
-| Rates by kind of kick: ABBA order | 51.3% [49.6, 53.8] |
+| Model | First team wins | Course version |
+|---|---|---|
+| Actual shootouts (exact binomial interval) | 50.0% [31.3, 68.7] | |
+| Equilibrium with a separate matrix for each score | 49.3% [35.5, 65.9] | 46.5% [36.0, 62.8] |
+| Regression: ABAB order | 54.3% [41.7, 63.0] | 53.6% [44.1, 61.9] |
+| Regression: ABBA order | 50.6% [49.1, 52.6] | 51.6% [47.1, 55.3] |
+| Regression: catch-up order | 50.5% [49.4, 52.3] | 52.1% [46.9, 59.0] |
+| Rates by kind of kick: ABAB order | 52.8% [48.8, 56.4] | |
+| Rates by kind of kick: ABBA order | 51.3% [49.6, 53.8] | |
+| Rates by kind of kick: catch-up order | 50.5% [49.9, 51.8] | |
 
-The separate matrices have about 3.4 kicks in each cell, so their estimates are very noisy.
+The regression is the one from the last section, flag included. ABBA swaps the order every round. Catch-up does too, unless the team kicking first missed and the other scored.
+
+The separate matrices have about 3.4 kicks in each cell, and 7 of the 9 cases (team and lead) have an empty cell. The result then leans on what fills the gaps. The course version filled them with a scoring rate of one half, which is too low and moved the answer. I now use the rate from all kicks in the same cell.
 
 ## Quantal response
 
@@ -73,7 +76,7 @@ The fit is $\lambda = 5.28$, with a likelihood interval of 3.11 to 7.87. That in
 
 ## Allowing for error in the payoffs
 
-If each $P_{ij}$ can lie anywhere in its own 95% interval, the mix with the smallest worst-case regret is close to the equilibrium. My course version gave (0.544, 0, 0.456) with regret 0.357. It let one cell sit at both ends of its interval at once. The exact worst case is 0.275. Even with no estimation error it would be 0.171, because a keeper who guesses right hurts any mix.
+If each $P_{ij}$ can lie anywhere in its own 95% interval, the mix with the smallest worst-case regret is (0.492, 0, 0.508), with regret 0.275. The center stays out, and the sides are close to even. My course version gave (0.544, 0, 0.456) and 0.357, because it let one cell sit at both ends of its interval at once. Even with no estimation error the regret would be 0.171, because a keeper who guesses right hurts any mix.
 
 ## What changed from the course version
 
@@ -81,6 +84,7 @@ This began as my project for Game Theory (IEOR 4407) at Columbia in Fall 2025.
 
 - The first fit gave $\lambda = 6.9$. The solver had stopped converging at exactly that value and returned what it had. The new solver raises an error unless it has converged.
 - I had read the signs of the pressure coefficients as evidence and claimed a first-mover advantage. Neither holds up once intervals are added.
+- The kicking-order models had mistakes in sudden death, and the catch-up order was wrong after a level round. The table above shows both versions.
 - I had simulated the fitted game and matched its value. That only checks the code, so I dropped it. The tests check instead that neither player can gain by deviating.
 
 ## Limits
@@ -88,17 +92,18 @@ This began as my project for Game Theory (IEOR 4407) at Columbia in Fall 2025.
 - 279 kicks are few for nine cells. One cell has eight.
 - All kickers and keepers are treated as identical. Left and right are not adjusted for the kicker's foot.
 - Directions were coded by one person from video.
-- Cell rates are pulled slightly toward one half (half a goal and half a miss added), which matters most in the separate matrices.
+- Cell rates in the one-kick game are pulled slightly toward one half (half a goal and half a miss added).
 - The equilibrium counts a level score after ten kicks as an even chance.
 
 ## Run it
 
-The data file isn't included because its license is listed as unknown. [data/README.md](data/README.md) says where to get it.
+The data file isn't included because its license is listed as unknown. The tests and figures work without it, from the files in `results/`. To recompute the results, download `WorldCupShootouts.csv` from [Kaggle](https://www.kaggle.com/datasets/pablollanderos33/world-cup-penalty-shootouts) and put it in `data/`.
 
 ```bash
 pip install -e ".[test]"
 make test            # a few seconds; course-number checks are skipped without the data
-make -j5 reproduce   # every result and figure
+make report          # rebuild the figures from results/
+make -j5 reproduce   # recompute everything; needs the data file
 ```
 
 | Path | Contents |

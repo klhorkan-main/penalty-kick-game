@@ -1,34 +1,55 @@
-"""How often does the team that kicks first win? Four answers, each with its uncertainty."""
+"""How often does the team that kicks first win? Several answers, each with its uncertainty.
+
+Names ending in _course reproduce the course version, including its mistakes.
+"""
 
 import numpy as np
 from scipy.stats import binomtest
 
 from common import bootstrap, estimate, load_kicks, save
+from penalty.data import cell_counts
 from penalty.pressure import design, fit_logit, scoring_rule
 from penalty.shootout import (
-    catch_up, equilibrium_rule, first_team_wins, kick_type_rule, same, sudden_death, swap,
+    catch_up, catch_up_course, equilibrium_rule, first_team_wins, kick_type_rule, same,
+    sudden_death, swap,
 )
 
-
-def equilibrium(kicks, by_state=True):
-    """The course version counts a level score after ten kicks as half a win."""
-    return first_team_wins(equilibrium_rule(kicks, by_state=by_state), level=0.5)
+ORDERS = {"abab": same, "abba": swap, "catch_up": catch_up}
 
 
-def regression_orders(kicks):
+def equilibrium(kicks, prior="pooled", by_state=True):
+    """A level score after ten kicks counts as half a win."""
+    rule = equilibrium_rule(kicks, prior=prior, by_state=by_state)
+    return first_team_wins(rule, level=0.5)
+
+
+def from_regression(kicks):
+    rule = scoring_rule(fit_logit(design(kicks), kicks["goal"].to_numpy())[0])
+    return {name: first_team_wins(rule, order) for name, order in ORDERS.items()}
+
+
+def from_regression_course(kicks):
+    """No deciding kicks in sudden death, and ABBA with A first in every sudden-death round."""
     rule = scoring_rule(fit_logit(design(kicks), kicks["goal"].to_numpy())[0])
     level = sudden_death(rule, same, deciding=False)
-    # The course version of ABBA goes back to A first in every sudden-death round.
-    abba_course = first_team_wins(rule, swap, level=level["A"])
-    abba = first_team_wins(rule, swap, level=sudden_death(rule, swap, deciding=False))
-    return [first_team_wins(rule, same, level=level), abba_course, abba,
-            first_team_wins(rule, catch_up, level=level)]
+    return {
+        "abab": first_team_wins(rule, same, level=level),
+        "abba": first_team_wins(rule, swap, level=level["A"]),
+        "catch_up": first_team_wins(rule, catch_up_course, level=level),
+    }
 
 
-def kick_types(kicks):
-    """ABAB and ABBA with separate rates for must-score, match-point and other kicks."""
+def from_kick_types(kicks):
+    """Separate rates for must-score, match-point and other kicks."""
     rule = kick_type_rule(kicks)
-    return [first_team_wins(rule, same), first_team_wins(rule, swap)]
+    return {name: first_team_wins(rule, order) for name, order in ORDERS.items()}
+
+
+def with_intervals(kicks, model):
+    point = model(kicks)
+    draws = bootstrap(kicks, lambda sample: list(model(sample).values()))
+    result = {name: estimate(point[name], column) for name, column in zip(point, draws.T)}
+    return result | {"resamples_dropped": int(np.isnan(draws[:, 0]).sum())}
 
 
 def record(kicks):
@@ -45,21 +66,21 @@ def record(kicks):
 def main():
     kicks = load_kicks()
     early = kicks[kicks["kick"] <= 10]
-    states = equilibrium_rule(kicks).states
-    orders = regression_orders(kicks)
-    draws = bootstrap(kicks, regression_orders)
-    types, type_draws = kick_types(kicks), bootstrap(kicks, kick_types)
-    names = ["abab", "abba_course", "abba", "catch_up"]
+    states = [g for _, g in early.groupby([early["first"], early["lead"].clip(-2, 2)])]
     save("first_mover", {
         "record": record(kicks),
-        "equilibrium_by_state": estimate(equilibrium(kicks), bootstrap(kicks, equilibrium)),
-        "equilibrium_pooled": equilibrium(kicks, by_state=False),
+        "equilibrium": {
+            prior: estimate(equilibrium(kicks, prior),
+                            bootstrap(kicks, lambda s, p=prior: equilibrium(s, p)))
+            for prior in ("pooled", "half")
+        },
+        "equilibrium_one_matrix": equilibrium(kicks, by_state=False),
+        "states": len(states),
+        "states_with_an_empty_cell": sum(bool((cell_counts(g)[0] == 0).any()) for g in states),
         "kicks_per_cell": len(early) / (9 * len(states)),
-        "state_scoring": {f"{k} {lead:+d}": v for (k, lead), v in states.items()},
-        "regression": {n: estimate(o, d) for n, o, d in zip(names, orders, draws.T)},
-        "kick_types": {n: estimate(o, d) for n, o, d in zip(("abab", "abba"), types, type_draws.T)},
-        "kick_types_abab_minus_abba": estimate(types[0] - types[1], type_draws[:, 0] - type_draws[:, 1]),
-        "regression_resamples_dropped": int(np.isnan(draws[:, 0]).sum()),
+        "regression": with_intervals(kicks, from_regression),
+        "regression_course": with_intervals(kicks, from_regression_course),
+        "kick_types": with_intervals(kicks, from_kick_types),
     })
 
 

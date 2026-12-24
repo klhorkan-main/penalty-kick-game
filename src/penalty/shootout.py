@@ -34,8 +34,14 @@ def swap(first, _result):
 
 
 def catch_up(first, result):
-    """The team that did worse in the last round goes first; a level round changes nothing."""
-    return first if result == 0 else ("A" if result < 0 else "B")
+    """Brams and Ismail's rule: swap, unless the first kicker missed and the second scored."""
+    behind = "A" if result < 0 else "B"
+    return other(first) if result == 0 else behind
+
+
+def catch_up_course(first, result):
+    """The course version, which kept the order after a level round."""
+    return first if result == 0 else catch_up(first, result)
 
 
 def other(team):
@@ -93,19 +99,26 @@ def first_team_wins(rule, next_first=same, level=None):
     return float(value(0, "A", 0, None))
 
 
-def equilibrium_rule(kicks, max_kick=2 * ROUNDS, by_state=True):
+def equilibrium_rule(kicks, max_kick=2 * ROUNDS, by_state=True, prior="pooled"):
     """Scoring rule from the equilibrium of each state's own payoff matrix.
 
     States are the kicking team (first or second) and its lead, capped at two either way.
     With by_state=False every state uses the matrix pooled over all kicks.
+
+    Most states have empty cells, so the prior matters. prior="pooled" adds one kick to each
+    cell at that cell's pooled scoring rate. prior="half" is the course version, which adds one
+    kick at a rate of 1/2 and so pulls sparse states well below the usual scoring rate.
     """
     kicks = kicks[kicks["kick"] <= max_kick]
-    pooled = minimax(payoff_matrix(*cell_counts(kicks)))[0]
+    matrix = payoff_matrix(*cell_counts(kicks))
+    pooled = minimax(matrix)[0]
+    center = {"pooled": matrix, "half": 0.5}[prior]
     values = {}
     if by_state:
         state = [kicks["first"].map({True: "A", False: "B"}), kicks["lead"].clip(-2, 2)]
         for key, group in kicks.groupby(state):
-            values[key] = minimax(payoff_matrix(*cell_counts(group)))[0]
+            n, goals = cell_counts(group)
+            values[key] = minimax((goals + center) / (n + 1))[0]
 
     def rule(kicker, lead, _must_score, _match_point):
         return values.get((kicker, max(-2, min(2, lead))), pooled)

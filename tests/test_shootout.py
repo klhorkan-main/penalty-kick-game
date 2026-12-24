@@ -11,6 +11,16 @@ from penalty.shootout import (
 )
 
 
+@pytest.mark.parametrize("order, expected", [(same, "AAAAA"), (swap, "ABABA"), (catch_up, "ABBAA")])
+def test_who_goes_first_each_round(order, expected):
+    """After a level round, one that A wins, and two that B wins."""
+    results = [0, 1, -1, -1]
+    firsts = ["A"]
+    for result in results:
+        firsts.append(order(firsts[-1], result))
+    assert "".join(firsts) == expected
+
+
 def uneven_rule(kicker, lead, must_score, match_point):
     base = 0.7 + 0.05 * (kicker == "A") - 0.08 * (lead < 0) + 0.04 * (lead > 0)
     return base - 0.2 * must_score + 0.2 * match_point
