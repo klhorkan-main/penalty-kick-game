@@ -7,8 +7,8 @@ concave-convex function (the payoff plus an entropy term for each player).
 """
 
 import numpy as np
-from scipy.optimize import brentq, minimize_scalar
-from scipy.special import softmax
+from scipy.optimize import brentq, minimize, minimize_scalar
+from scipy.special import expit, logit, softmax, xlogy
 from scipy.stats import chi2
 
 
@@ -58,7 +58,10 @@ def log_likelihood(n, x, y):
 
 
 def fit(payoff, n, upper=30.0, interval=True):
-    """Maximum likelihood lam, its 95% likelihood interval and a test of fit.
+    """Maximum likelihood lam, its 95% likelihood interval and a test of fit, with `payoff` known.
+
+    The payoffs are estimated from the same kicks, so this test rejects far too often. Use
+    fit_joint to judge the model.
 
     With interval=False only lam is returned, and a value near `upper` means "at least upper".
     """
@@ -84,3 +87,35 @@ def fit(payoff, n, upper=30.0, interval=True):
         "kicker": x, "keeper": y, "log_likelihood": -float(best.fun),
         "fit_statistic": float(gap), "fit_p": float(chi2.sf(gap, 3)),
     }
+
+
+def joint_loss(theta, n, goals):
+    """Minus the log-likelihood of directions and goals. theta: nine logit payoffs, then log lam."""
+    payoff = expit(theta[:9]).reshape(3, 3)
+    try:
+        x, y = solve(payoff, np.exp(theta[9]), tol=1e-9, max_iter=200_000)
+    except NotConverged:
+        return 1e6
+    scored = xlogy(goals, payoff) + xlogy(n - goals, 1 - payoff)
+    return -log_likelihood(n, x, y) - float(scored.sum())
+
+
+def fit_joint(n, goals, starts=(2.0, 5.0, 15.0, 30.0), upper=60.0):
+    """Payoffs and lam fitted together, and a likelihood-ratio test of the model.
+
+    The alternative lets the two mixes and the nine scoring rates be anything: 13 free
+    numbers against 10, so 3 degrees of freedom.
+    """
+    first = logit((goals + 1) / (n + 2)).ravel()
+    bounds = [(-6, 6)] * 9 + [(np.log(0.01), np.log(upper))]
+    fits = [minimize(joint_loss, np.r_[first, np.log(lam)], args=(n, goals), method="L-BFGS-B",
+                     bounds=bounds) for lam in starts]
+    best = min(fits, key=lambda r: r.fun)
+    rate = goals / np.maximum(n, 1)
+    free = log_likelihood(n, *(np.maximum(n.sum(axis=a) / n.sum(), 1e-300) for a in (1, 0)))
+    free += float((xlogy(goals, rate) + xlogy(n - goals, 1 - rate)).sum())
+    payoff, lam = expit(best.x[:9]).reshape(3, 3), float(np.exp(best.x[9]))
+    x, y = solve(payoff, lam, tol=1e-9, max_iter=200_000)
+    gap = 2 * (free + best.fun)
+    return {"lam": lam, "payoff": payoff, "kicker": x, "keeper": y,
+            "fit_statistic": float(gap), "fit_p": float(chi2.sf(gap, 3))}

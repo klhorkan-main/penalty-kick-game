@@ -1,8 +1,10 @@
+import warnings
+
 import numpy as np
 import pandas as pd
 import pytest
 
-from penalty.data import cell_counts, load, resample_shootouts
+from penalty.data import cell_counts, interval, load, resample_shootouts
 
 
 def write(tmp_path, **changes):
@@ -72,3 +74,19 @@ def test_resampling_keeps_shootouts_whole(made_up_kicks):
     sample = resample_shootouts(made_up_kicks, np.random.default_rng(0))
     assert (sample.groupby("game").size() % 10 == 0).all()
     assert len(sample) == len(made_up_kicks)
+
+
+def test_a_kick_after_the_shootout_is_decided_is_reported(tmp_path):
+    decided = [1, 0] * 3  # 3-0 with two kicks left each
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        load(write_rows(tmp_path, decided))
+    with pytest.warns(UserWarning, match="not decided by exactly their last kick"):
+        load(write_rows(tmp_path, decided + [1, 0]))
+    with pytest.warns(UserWarning):
+        load(write_rows(tmp_path, [1] * 10))  # level, so it can't have ended
+
+
+def test_interval_is_the_middle_95_percent_and_skips_missing_rows():
+    draws = np.append(np.arange(1001.0), np.nan)
+    assert interval(draws) == pytest.approx([25, 975])

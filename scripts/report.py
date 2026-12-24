@@ -7,8 +7,10 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
+from scipy.special import expit  # noqa: E402
 
 from common import RESULTS, ROOT  # noqa: E402
+from penalty.shootout import first_team_wins  # noqa: E402
 
 FIGURES = ROOT / "figures"
 SURFACE, INK, MUTED, GRID = "#ffffff", "#191919", "#666666", "#e7e7e7"
@@ -95,7 +97,7 @@ def pressure(result):
              ("Course flag, both together", "flagged")]
     rows = [(f"{label} ({rates[k]['goals']} of {rates[k]['kicks']})", rates[k]) for label, k in kinds]
     intervals("pressure", rows, "Kicks to win went in; kicks to survive often did not",
-              "Scoring rate by what the kick could decide, with 95% intervals",
+              "Exploratory. Scoring rate by what the kick could decide, with 95% Wilson intervals",
               (0.15, 1.01), [0.2, 0.4, 0.6, 0.8, 1.0], 0.41)
 
 
@@ -114,9 +116,19 @@ def first_mover(result):
               (0.28, 0.72), [0.3, 0.4, 0.5, 0.6, 0.7], 0.33, reference=0.5)
 
 
+def split_regression_abab(press):
+    """The first team's chance when the regression has a separate effect for each kind of kick."""
+    beta = [t["coefficient"] for t in press["split_regression"]["terms"].values()]
+
+    def rule(_kicker, lead, must_score, match_point):
+        return float(expit(np.dot(beta, [1, lead < 0, lead > 0, must_score, match_point])))
+
+    return first_team_wins(rule)
+
+
 def summary():
-    """Every number in the README, as it is written there. tests/test_readme.py checks them."""
-    game, quantal = load("equilibrium"), load("quantal_response")
+    """The estimates quoted in the README, as written there. tests/test_readme.py checks them."""
+    game, quantal, joint = load("equilibrium"), load("quantal_response"), load("quantal_joint")
     robust, press, first = load("robust"), load("pressure"), load("first_mover")
 
     def share(row):
@@ -166,6 +178,7 @@ def summary():
         "empty cells": f"{first['states_with_an_empty_cell']} of the {first['states']} cases",
         "kicks per cell": f"{first['kicks_per_cell']:.1f} kicks",
         **{f"regression {k}": share(orders[k]) for k in ("abab", "abba", "catch_up")},
+        "regression split abab": f"{split_regression_abab(press):.1%} under ABAB",
         **{f"course {k}": share(course[k]) for k in ("abab", "abba", "catch_up")},
         **{f"kinds {k}": share(kinds[k]) for k in ("abab", "abba", "catch_up")},
         "lambda": rf"\lambda = {fit['lam']:.2f}", "lambda interval": f"{fit['low']:.2f} to {fit['high']:.2f}",
@@ -173,6 +186,11 @@ def summary():
         "lambda course": rf"\lambda = {quantal['undamped_best']:.1f}",
         "center under quantal":
             f"{fit['kicker'][1]:.0%} of shots and {fit['keeper'][1]:.0%} of dives",
+        "joint p": f"$p = {joint['fit']['fit_p']:.2f}$",
+        "joint bootstrap p": f"$p = {joint['bootstrap_p']:.2f}$ by simulation",
+        "joint center": "{:.0%} of shots and {:.0%} of dives".format(joint["fit"]["kicker"][1], joint["fit"]["keeper"][1]),
+        "joint lambda": rf"\lambda = {joint['fit']['lam']:.0f}",
+        "fixed test size": f"{joint['fixed_payoff_test_rejects_a_true_model']:.0%} of the time",
         "center observed": f"{seen['kicker'][1]:.0%} and {seen['keeper'][1]:.0%}",
         "regret mix": mix(robust["course"]["kicker"]), "regret": f"{robust['course']['regret']:.3f}",
         "exact regret mix": mix(robust["exact"]["kicker"]),

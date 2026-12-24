@@ -37,3 +37,19 @@ def test_fit_on_the_world_cup_counts(payoff, counts):
 def test_fit_recovers_a_known_value(payoff):
     x, y = quantal.solve(payoff, 4.0)
     assert quantal.fit(payoff, 1e5 * np.outer(x, y))["lam"] == pytest.approx(4.0, abs=1e-3)
+
+
+def test_joint_fit_does_not_reject_the_world_cup_counts(counts):
+    fit = quantal.fit_joint(*counts, starts=(15.0,))
+    assert fit["fit_statistic"] == pytest.approx(7.213, abs=0.01)
+    assert fit["fit_p"] == pytest.approx(0.065, abs=0.001)
+    assert fit["lam"] == pytest.approx(16.2, abs=0.2)
+    assert quantal.residual(fit["payoff"], fit["lam"], fit["kicker"], fit["keeper"]) < 1e-6
+
+
+def test_joint_fit_is_exact_on_data_from_the_model(payoff):
+    x, y = quantal.solve(payoff, 6.0)
+    n = 1e4 * np.outer(x, y)
+    fit = quantal.fit_joint(n, n * payoff, starts=(5.0,))
+    assert fit["fit_statistic"] == pytest.approx(0, abs=0.01)
+    assert fit["lam"] == pytest.approx(6.0, abs=0.05)

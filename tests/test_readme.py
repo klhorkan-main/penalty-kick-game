@@ -1,4 +1,4 @@
-"""Every number in the README has to match results/summary.json."""
+"""The estimates listed in results/summary.json have to appear in the README as written."""
 
 import json
 from pathlib import Path

@@ -1,5 +1,7 @@
 """Load the shootout file and work out the score before each kick."""
 
+import warnings
+
 import numpy as np
 import pandas as pd
 
@@ -35,7 +37,21 @@ def load(path):
         shot=(raw["Zone"] - 1) % 3,  # zones run 1 to 9, left to right, top to bottom
         keep=keeper.map(DIRECTIONS.index),
     ).sort_values(["Game_id", "Penalty_Number"], kind="stable")
-    return pd.concat([_with_score(g) for _, g in raw.groupby("Game_id")], ignore_index=True)
+    kicks = pd.concat([_with_score(g) for _, g in raw.groupby("Game_id")], ignore_index=True)
+    if bad := impossible_shootouts(kicks):
+        warnings.warn(f"shootouts not decided by exactly their last kick: {bad}", stacklevel=2)
+    return kicks
+
+
+def impossible_shootouts(kicks):
+    """Shootouts whose recorded goals can't be right.
+
+    A shootout ends at the first match-point goal or must-score miss, so there is exactly one,
+    on the last kick. Anything else means that a goal, a team or the order is wrong in the file.
+    """
+    goal = kicks["goal"] == 1
+    decided = ((kicks["match_point"] == 1) & goal) | ((kicks["must_score"] == 1) & ~goal)
+    return [int(game) for game, d in decided.groupby(kicks["game"]) if d.sum() != 1 or not d.iloc[-1]]
 
 
 def _with_score(game):

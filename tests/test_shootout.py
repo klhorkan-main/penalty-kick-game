@@ -7,7 +7,7 @@ import pytest
 
 from penalty.game import minimax
 from penalty.shootout import (
-    catch_up, equilibrium_rule, first_team_wins, kick_type_rule, same, swap,
+    catch_up, equilibrium_rule, first_team_wins, kick_type_rule, same, sudden_death, swap,
 )
 
 
@@ -91,3 +91,16 @@ def test_kick_type_rates(made_up_kicks):
     assert rule("A", 0, True, False) == pytest.approx(0.5 / 11)
     assert rule("B", 0, False, True) == 0.5  # no such kicks, so only the prior
     assert rule("A", 0, False, False) == pytest.approx(390.5 / 391)
+
+
+@pytest.mark.parametrize("must, match", [(0.4, 0.95), (0.9, 0.5)])
+def test_sudden_death_closed_form(must, match):
+    """A pair is won by the first team with p(1 - must) and by the second with (1 - p) match."""
+    p = 0.7
+    a, b = p * (1 - must), (1 - p) * match
+
+    def rule(_kicker, _lead, must_score, match_point):
+        return must if must_score else match if match_point else p
+
+    assert sudden_death(rule, same)["A"] == pytest.approx(a / (a + b))
+    assert sudden_death(rule, same)["B"] == pytest.approx(b / (a + b))
